@@ -1,13 +1,13 @@
 --[[
-    Aimbot + Custom Combo Builder for Blox Fruits
+    Aimbot + Combo Builder (Auto Weapon Switch) for Blox Fruits
     Works on Medium / any full UNC executor
 
     UI:
       • AIM: ON/OFF       — cursor-locked camera aim
-      • PLAY              — runs the selected combo once
+      • PLAY              — runs selected combo once (auto-switches weapons!)
       • AUTO: ON/OFF      — loops the selected combo
-      • COMBO LIST        — dropdown of your saved combos
-      • [+ NEW COMBO]     — opens the editor to build a new one
+      • < >               — cycle saved combos
+      • + NEW COMBO       — editor: per step pick WEAPON + KEY + DELAY
 ]]--
 
 local Players          = game:GetService("Players")
@@ -21,43 +21,42 @@ local cam = workspace.CurrentCamera
 
 -- ── CONFIG ─────────────────────────────────────────────────────
 local CFG = {
-    -- aimbot
     CursorRadius = 140,
     MaxRange     = 400,
     AimSpeed     = 0.35,
     AimEnabled   = false,
+    AutoCombo    = false,
 
-    -- where saved combos persist (most executors allow writefile)
     SaveFile = "aimcombo_combos.json",
+
+    EquipWait = 0.15,  -- pause after switching weapons before pressing skill
 }
 -- ──────────────────────────────────────────────────────────────
 
 -- ══ SAVE / LOAD ═══════════════════════════════════════════════
--- combos[name] = { {key="Z", delay=0.25, hold=0.05}, ... }
+-- combos[name] = { {weapon="Melee", key="Z", delay=0.25}, ... }
+-- weapon types: "Melee", "Blox Fruit", "Sword", "Gun", "None"
 local Combos = {}
 local selectedCombo = nil
 
 local function saveCombos()
     if writefile then
-        pcall(function()
-            writefile(CFG.SaveFile, HttpService:JSONEncode(Combos))
-        end)
+        pcall(function() writefile(CFG.SaveFile, HttpService:JSONEncode(Combos)) end)
     end
 end
 
 local function loadCombos()
     if readfile and isfile and isfile(CFG.SaveFile) then
-        pcall(function()
-            Combos = HttpService:JSONDecode(readfile(CFG.SaveFile))
-        end)
+        pcall(function() Combos = HttpService:JSONDecode(readfile(CFG.SaveFile)) end)
     end
-    -- starter combo so there's something to play out of the box
     if not next(Combos) then
-        Combos["Default Z-X-C-V"] = {
-            {key = "Z", delay = 0.25, hold = 0.05},
-            {key = "X", delay = 0.35, hold = 0.05},
-            {key = "C", delay = 0.30, hold = 0.05},
-            {key = "V", delay = 0.50, hold = 0.05},
+        -- starter combo: melee openers -> fruit -> melee finish
+        Combos["Default (Melee>Fruit)"] = {
+            {weapon = "Melee",      key = "C", delay = 0.30},
+            {weapon = "Melee",      key = "Z", delay = 0.25},
+            {weapon = "Blox Fruit", key = "F", delay = 0.40},
+            {weapon = "Blox Fruit", key = "C", delay = 0.35},
+            {weapon = "Melee",      key = "X", delay = 0.25},
         }
         saveCombos()
     end
@@ -66,15 +65,68 @@ end
 local comboNames = {}
 local function refreshComboNames()
     comboNames = {}
-    for name in pairs(Combos) do
-        table.insert(comboNames, name)
-    end
+    for name in pairs(Combos) do table.insert(comboNames, name) end
     table.sort(comboNames)
 end
 
 loadCombos()
 refreshComboNames()
 selectedCombo = comboNames[1]
+
+-- ══ WEAPON EQUIP (how every BF script does it) ═════════════════
+local WEAPON_TYPES = { "None", "Melee", "Blox Fruit", "Sword", "Gun" }
+-- ToolTips in game: "Melee", "Blox Fruit", "Sword", "Gun" ( Wear/Agility ignored )
+
+local currentEquipped = nil  -- track what we last equipped
+
+local function findToolByType(weaponType)
+    local bp = lp:FindFirstChildOfClass("Backpack")
+    local char = lp.Character
+    local candidates = {}
+    if bp then
+        for _, t in ipairs(bp:GetChildren()) do
+            if t:IsA("Tool") and t.ToolTip == weaponType then
+                table.insert(candidates, t)
+            end
+        end
+    end
+    -- also check if it's already in hand
+    if char then
+        for _, t in ipairs(char:GetChildren()) do
+            if t:IsA("Tool") and t.ToolTip == weaponType then
+                return t, true -- already equipped
+            end
+        end
+    end
+    return candidates[1], false
+end
+
+local function equipWeaponType(weaponType)
+    if weaponType == "None" then return true end
+    if currentEquipped == weaponType then return true end -- already holding it
+
+    local tool, alreadyHeld = findToolByType(weaponType)
+    if alreadyHeld then
+        currentEquipped = weaponType
+        return true
+    end
+    if not tool then return false end -- you don't own that type? skip step
+
+    local char = lp.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum:EquipTool(tool)
+        currentEquipped = weaponType
+        return true
+    end
+    return false
+end
+
+-- reset equip tracker on respawn / char change
+lp.CharacterAdded:Connect(function()
+    task.wait(0.5)
+    currentEquipped = nil
+end)
 
 -- ══ UI ════════════════════════════════════════════════════════
 local ScreenGui = Instance.new("ScreenGui")
@@ -123,7 +175,8 @@ local function makeButton(name, text, y, h)
     return b
 end
 
-local AimBtn   = makeButton("AimBtn",   "AIM: OFF", 28)
+local AimBtn   = makeButton("AimBtn", "AIM: OFF", 28)
+
 local ComboLbl = Instance.new("TextLabel")
 ComboLbl.Size = UDim2.new(1, -16, 0, 18)
 ComboLbl.Position = UDim2.new(0, 8, 0, 62)
@@ -147,10 +200,25 @@ local EditBtn = makeButton("EditBtn", "+ NEW COMBO", 186)
 local DelBtn  = makeButton("DelBtn",  "DELETE COMBO", 220)
 DelBtn.BackgroundColor3 = Color3.fromRGB(110, 45, 45)
 
--- ══ COMBO EDITOR (overlay) ════════════════════════════════════
+local StatusLbl = Instance.new("TextLabel")
+StatusLbl.Size = UDim2.new(1, 0, 0, 16)
+StatusLbl.Position = UDim2.new(0, 0, 1, -18)
+StatusLbl.BackgroundTransparency = 1
+StatusLbl.Text = ""
+StatusLbl.TextColor3 = Color3.fromRGB(150, 220, 150)
+StatusLbl.Font = Enum.Font.Gotham
+StatusLbl.TextSize = 10
+StatusLbl.Parent = Panel
+
+local function setState(btn, on, onText, offText)
+    btn.Text = on and onText or offText
+    btn.BackgroundColor3 = on and Color3.fromRGB(40, 160, 70) or Color3.fromRGB(70, 70, 75)
+end
+
+-- ══ COMBO EDITOR ══════════════════════════════════════════════
 local Editor = Instance.new("Frame")
-Editor.Size = UDim2.fromOffset(240, 330)
-Editor.Position = UDim2.new(0, 220, 0, 0)
+Editor.Size = UDim2.fromOffset(260, 340)
+Editor.Position = UDim2.new(0, 200, 0, 0)
 Editor.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
 Editor.Visible = false
 Editor.Active = true
@@ -167,11 +235,10 @@ ETitle.Font = Enum.Font.GothamBold
 ETitle.TextSize = 12
 ETitle.Parent = Editor
 
--- name field
 local NameBox = Instance.new("TextBox")
 NameBox.Size = UDim2.new(1, -16, 0, 24)
 NameBox.Position = UDim2.new(0, 8, 0, 24)
-NameBox.PlaceholderText = "combo name (e.g. Kitsune build)"
+NameBox.PlaceholderText = "combo name (e.g. Godhuman build)"
 NameBox.Text = ""
 NameBox.TextColor3 = Color3.fromRGB(255, 255, 255)
 NameBox.PlaceholderColor3 = Color3.fromRGB(130, 130, 140)
@@ -181,15 +248,14 @@ NameBox.BackgroundColor3 = Color3.fromRGB(45, 45, 52)
 NameBox.Parent = Editor
 Instance.new("UICorner", NameBox).CornerRadius = UDim.new(0, 6)
 
--- steps list
 local StepsFrame = Instance.new("ScrollingFrame")
-StepsFrame.Size = UDim2.new(1, -16, 1, -160)
+StepsFrame.Size = UDim2.new(1, -16, 1, -172)
 StepsFrame.Position = UDim2.new(0, 8, 0, 54)
 StepsFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
 StepsFrame.BorderSizePixel = 0
 StepsFrame.ScrollBarThickness = 4
-StepsFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 StepsFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+StepsFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 StepsFrame.Parent = Editor
 Instance.new("UICorner", StepsFrame).CornerRadius = UDim.new(0, 6)
 
@@ -197,14 +263,23 @@ local stepsLayout = Instance.new("UIListLayout")
 stepsLayout.Padding = UDim.new(0, 4)
 stepsLayout.Parent = StepsFrame
 
-local KEY_LIST = {"Z","X","C","V","F","T","Q","E","R","M1"}
-local DELAYS   = {0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1.0}
+local KEY_LIST = {"Z","X","C","V","F","T","Q","E","R"}
+local DELAYS   = {0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1.0}
 
-local draftSteps = {}  -- while editing: {key="Z", delay=0.25}
+local draftSteps = {}
+
+-- weapon colors for quick visual ID
+local WColors = {
+    ["None"]      = Color3.fromRGB(90, 90, 100),
+    ["Melee"]     = Color3.fromRGB(200, 150, 60),
+    ["Blox Fruit"]= Color3.fromRGB(150, 80, 200),
+    ["Sword"]     = Color3.fromRGB(80, 160, 220),
+    ["Gun"]       = Color3.fromRGB(80, 200, 120),
+}
 
 local function refreshStepsList()
     for _, c in ipairs(StepsFrame:GetChildren()) do
-        if c:IsA("TextButton") or c:IsA("Frame") then c:Destroy() end
+        if c:IsA("Frame") then c:Destroy() end
     end
     for i, step in ipairs(draftSteps) do
         local row = Instance.new("Frame")
@@ -213,18 +288,29 @@ local function refreshStepsList()
         row.Parent = StepsFrame
         Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
 
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(0, 60, 1, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = "Step " .. i
-        lbl.TextColor3 = Color3.fromRGB(180,180,190)
-        lbl.Font = Enum.Font.Gotham
-        lbl.TextSize = 11
-        lbl.Parent = row
+        -- weapon button (click cycles weapon type)
+        local wBtn = Instance.new("TextButton")
+        wBtn.Size = UDim2.new(0, 72, 1, -6)
+        wBtn.Position = UDim2.new(0, 4, 0, 3)
+        wBtn.Text = step.weapon
+        wBtn.TextColor3 = Color3.fromRGB(255,255,255)
+        wBtn.Font = Enum.Font.GothamBold
+        wBtn.TextSize = 10
+        wBtn.BackgroundColor3 = WColors[step.weapon] or Color3.fromRGB(90,90,100)
+        wBtn.Parent = row
+        Instance.new("UICorner", wBtn).CornerRadius = UDim.new(0, 5)
+        local wi = table.find(WEAPON_TYPES, step.weapon) or 1
+        wBtn.MouseButton1Click:Connect(function()
+            wi = (wi % #WEAPON_TYPES) + 1
+            step.weapon = WEAPON_TYPES[wi]
+            wBtn.Text = step.weapon
+            wBtn.BackgroundColor3 = WColors[step.weapon]
+        end)
 
+        -- key button
         local keyBtn = Instance.new("TextButton")
-        keyBtn.Size = UDim2.new(0, 34, 1, -6)
-        keyBtn.Position = UDim2.new(0, 62, 0, 3)
+        keyBtn.Size = UDim2.new(0, 32, 1, -6)
+        keyBtn.Position = UDim2.new(0, 80, 0, 3)
         keyBtn.Text = step.key
         keyBtn.TextColor3 = Color3.fromRGB(255,255,255)
         keyBtn.Font = Enum.Font.GothamBold
@@ -239,9 +325,10 @@ local function refreshStepsList()
             keyBtn.Text = step.key
         end)
 
+        -- delay button
         local dBtn = Instance.new("TextButton")
-        dBtn.Size = UDim2.new(0, 52, 1, -6)
-        dBtn.Position = UDim2.new(0, 100, 0, 3)
+        dBtn.Size = UDim2.new(0, 48, 1, -6)
+        dBtn.Position = UDim2.new(0, 116, 0, 3)
         dBtn.Text = "+" .. step.delay .. "s"
         dBtn.TextColor3 = Color3.fromRGB(255,255,255)
         dBtn.Font = Enum.Font.Gotham
@@ -256,6 +343,7 @@ local function refreshStepsList()
             dBtn.Text = "+" .. step.delay .. "s"
         end)
 
+        -- delete
         local del = Instance.new("TextButton")
         del.Size = UDim2.new(0, 24, 1, -6)
         del.Position = UDim2.new(1, -28, 0, 3)
@@ -275,7 +363,7 @@ end
 
 local AddStepBtn = Instance.new("TextButton")
 AddStepBtn.Size = UDim2.new(1, -16, 0, 26)
-AddStepBtn.Position = UDim2.new(0, 8, 1, -100)
+AddStepBtn.Position = UDim2.new(0, 8, 1, -104)
 AddStepBtn.Text = "+ ADD STEP"
 AddStepBtn.TextColor3 = Color3.fromRGB(255,255,255)
 AddStepBtn.Font = Enum.Font.GothamBold
@@ -284,13 +372,13 @@ AddStepBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
 AddStepBtn.Parent = Editor
 Instance.new("UICorner", AddStepBtn).CornerRadius = UDim.new(0, 6)
 AddStepBtn.MouseButton1Click:Connect(function()
-    table.insert(draftSteps, {key = "Z", delay = 0.25})
+    table.insert(draftSteps, {weapon = "Melee", key = "Z", delay = 0.25})
     refreshStepsList()
 end)
 
 local SaveBtn = Instance.new("TextButton")
 SaveBtn.Size = UDim2.new(1, -16, 0, 28)
-SaveBtn.Position = UDim2.new(0, 8, 1, -66)
+SaveBtn.Position = UDim2.new(0, 8, 1, -68)
 SaveBtn.Text = "SAVE COMBO"
 SaveBtn.TextColor3 = Color3.fromRGB(255,255,255)
 SaveBtn.Font = Enum.Font.GothamBold
@@ -301,7 +389,7 @@ Instance.new("UICorner", SaveBtn).CornerRadius = UDim.new(0, 6)
 
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Size = UDim2.new(1, -16, 0, 26)
-CloseBtn.Position = UDim2.new(0, 8, 1, -32)
+CloseBtn.Position = UDim2.new(0, 8, 1, -34)
 CloseBtn.Text = "CLOSE"
 CloseBtn.TextColor3 = Color3.fromRGB(255,255,255)
 CloseBtn.Font = Enum.Font.Gotham
@@ -317,12 +405,9 @@ end
 SaveBtn.MouseButton1Click:Connect(function()
     local name = NameBox.Text
     if name == "" or #draftSteps == 0 then return end
-    if Combos[name] then
-        -- appending to existing? just overwrite
-    end
     local saved = {}
     for _, s in ipairs(draftSteps) do
-        saved[#saved + 1] = {key = s.key, delay = s.delay, hold = 0.05}
+        saved[#saved + 1] = {weapon = s.weapon, key = s.key, delay = s.delay}
     end
     Combos[name] = saved
     refreshComboNames()
@@ -337,11 +422,14 @@ CloseBtn.MouseButton1Click:Connect(function()
 end)
 
 EditBtn.MouseButton1Click:Connect(function()
-    -- if a combo is selected, load it for editing (rename to edit)
     draftSteps = {}
     if selectedCombo and Combos[selectedCombo] then
         for _, s in ipairs(Combos[selectedCombo]) do
-            draftSteps[#draftSteps + 1] = {key = s.key, delay = s.delay}
+            draftSteps[#draftSteps + 1] = {
+                weapon = s.weapon or "None",
+                key = s.key,
+                delay = s.delay,
+            }
         end
         NameBox.Text = selectedCombo
     else
@@ -351,7 +439,6 @@ EditBtn.MouseButton1Click:Connect(function()
     Editor.Visible = true
 end)
 
--- combo cycling
 local function cycleCombo(dir)
     if #comboNames == 0 then return end
     local idx = table.find(comboNames, selectedCombo) or 1
@@ -440,55 +527,54 @@ local function pickByScreenDistance()
     return best
 end
 
-local function setState(btn, on, onText, offText)
-    if on then
-        btn.Text = onText
-        btn.BackgroundColor3 = Color3.fromRGB(40, 160, 70)
-    else
-        btn.Text = offText
-        btn.BackgroundColor3 = Color3.fromRGB(70, 70, 75)
-    end
-end
-
 AimBtn.MouseButton1Click:Connect(function()
     CFG.AimEnabled = not CFG.AimEnabled
     if not CFG.AimEnabled then locked = nil end
     setState(AimBtn, CFG.AimEnabled, "AIM: ON", "AIM: OFF")
 end)
 
--- ══ COMBO PLAYER ══════════════════════════════════════════════
+-- ══ COMBO PLAYER (with auto weapon switching) ═════════════════
 local macroToken = 0
 
-local function keyNameToKeyCode(name)
-    if name == "M1" then return nil end  -- handled separately
-    local kc = Enum.KeyCode[name]
-    return kc
-end
-
-local function pressStep(step)
-    if step.key == "M1" then
-        -- mouse click
-        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
-        task.wait(step.hold or 0.05)
-        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
-    else
-        local kc = keyNameToKeyCode(step.key)
-        if kc then
-            VirtualInputManager:SendKeyEvent(true, kc, false, game)
-            task.wait(step.hold or 0.05)
-            VirtualInputManager:SendKeyEvent(false, kc, false, game)
-        end
-    end
+local function pressKey(keyName)
+    local kc = Enum.KeyCode[keyName]
+    if not kc then return end
+    VirtualInputManager:SendKeyEvent(true, kc, false, game)
+    task.wait(0.05)
+    VirtualInputManager:SendKeyEvent(false, kc, false, game)
 end
 
 local function playCombo(name, token)
     local steps = Combos[name]
     if not steps then return end
-    for _, step in ipairs(steps) do
+
+    -- start fresh each run: we don't know what's equipped
+    currentEquipped = nil
+
+    for i, step in ipairs(steps) do
         if token ~= macroToken then return end
-        pressStep(step)
+
+        -- 1) switch weapon if this step needs a different one
+        if step.weapon and step.weapon ~= "None" then
+            local ok = equipWeaponType(step.weapon)
+            if ok then
+                StatusLbl.Text = step.weapon .. " equipped"
+                task.wait(CFG.EquipWait) -- let the equip settle before pressing
+            else
+                StatusLbl.Text = "no " .. step.weapon .. " in backpack!"
+            end
+        end
+
+        if token ~= macroToken then return end
+
+        -- 2) press the skill
+        pressKey(step.key)
+
+        -- 3) wait the configured delay before next step
         task.wait(step.delay)
     end
+
+    StatusLbl.Text = "combo done"
 end
 
 PlayBtn.MouseButton1Click:Connect(function()
@@ -512,6 +598,7 @@ AutoBtn.MouseButton1Click:Connect(function()
         end)
     else
         macroToken = macroToken + 1
+        StatusLbl.Text = ""
     end
 end)
 
@@ -534,7 +621,7 @@ RunService.RenderStepped:Connect(function()
     if not hrp then return end
 
     local goal = CFrame.lookAt(cam.CFrame.Position, hrp.Position)
-    cam.CFrame = cam.CFrame:Lerp(goal, CFG.AimSpeed)
+    cam.CFrame = cam.CFrame:Lerp(goal, CFG.EquipWait > 0 and CFG.AimSpeed or CFG.AimSpeed)
 end)
 
-print("[Aim+Combo] loaded — " .. #comboNames .. " combo(s) available")
+print("[Aim+Combo] loaded with weapon switching — " .. #comboNames .. " combo(s)")
