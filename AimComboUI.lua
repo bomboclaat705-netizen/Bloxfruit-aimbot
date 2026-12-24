@@ -4,10 +4,13 @@
 
     UI:
       • AIM: ON/OFF       — cursor-locked camera aim
-      • PLAY              — runs selected combo once (auto-switches weapons!)
-      • AUTO: ON/OFF      — loops the selected combo
+      • PLAY (G)          — runs selected combo once (auto-switches weapons!)
+      • AUTO (H)          — loops the selected combo
       • < >               — cycle saved combos
       • + NEW COMBO       — editor: per step pick WEAPON + KEY + DELAY
+
+    KEYBINDS:
+      G = fire combo    H = toggle auto combo
 ]]--
 
 local Players          = game:GetService("Players")
@@ -30,6 +33,9 @@ local CFG = {
     SaveFile = "aimcombo_combos.json",
 
     EquipWait = 0.15,  -- pause after switching weapons before pressing skill
+
+    KeyPlay = Enum.KeyCode.G,  -- fire combo once
+    KeyAuto = Enum.KeyCode.H,  -- toggle auto combo
 }
 -- ──────────────────────────────────────────────────────────────
 
@@ -73,9 +79,8 @@ loadCombos()
 refreshComboNames()
 selectedCombo = comboNames[1]
 
--- ══ WEAPON EQUIP (how every BF script does it) ═════════════════
+-- ══ WEAPON EQUIP ══════════════════════════════════════════════
 local WEAPON_TYPES = { "None", "Melee", "Blox Fruit", "Sword", "Gun" }
--- ToolTips in game: "Melee", "Blox Fruit", "Sword", "Gun" ( Wear/Agility ignored )
 
 local currentEquipped = nil  -- track what we last equipped
 
@@ -194,8 +199,8 @@ local NextBtn = makeButton("NextBtn", ">", 84, 28)
 NextBtn.Size = UDim2.new(0, 30, 0, 28)
 NextBtn.Position = UDim2.new(1, -38, 0, 84)
 
-local PlayBtn = makeButton("PlayBtn", "PLAY", 118)
-local AutoBtn = makeButton("AutoBtn", "AUTO: OFF", 152)
+local PlayBtn = makeButton("PlayBtn", "PLAY (G)", 118)
+local AutoBtn = makeButton("AutoBtn", "AUTO: OFF (H)", 152)
 local EditBtn = makeButton("EditBtn", "+ NEW COMBO", 186)
 local DelBtn  = makeButton("DelBtn",  "DELETE COMBO", 220)
 DelBtn.BackgroundColor3 = Color3.fromRGB(110, 45, 45)
@@ -577,14 +582,15 @@ local function playCombo(name, token)
     StatusLbl.Text = "combo done"
 end
 
-PlayBtn.MouseButton1Click:Connect(function()
+-- shared trigger functions (used by both buttons and keyboard)
+local function fireCombo()
     macroToken = macroToken + 1
     task.spawn(playCombo, selectedCombo, macroToken)
-end)
+end
 
-AutoBtn.MouseButton1Click:Connect(function()
+local function toggleAuto()
     CFG.AutoCombo = not CFG.AutoCombo
-    setState(AutoBtn, CFG.AutoCombo, "AUTO: ON", "AUTO: OFF")
+    setState(AutoBtn, CFG.AutoCombo, "AUTO: ON (H)", "AUTO: OFF (H)")
 
     if CFG.AutoCombo then
         macroToken = macroToken + 1
@@ -599,6 +605,20 @@ AutoBtn.MouseButton1Click:Connect(function()
     else
         macroToken = macroToken + 1
         StatusLbl.Text = ""
+    end
+end
+
+PlayBtn.MouseButton1Click:Connect(fireCombo)
+AutoBtn.MouseButton1Click:Connect(toggleAuto)
+
+-- ══ KEYBINDS: G = fire combo | H = toggle auto ════════════════
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+
+    if input.KeyCode == CFG.KeyPlay then
+        fireCombo()
+    elseif input.KeyCode == CFG.KeyAuto then
+        toggleAuto()
     end
 end)
 
@@ -621,7 +641,7 @@ RunService.RenderStepped:Connect(function()
     if not hrp then return end
 
     local goal = CFrame.lookAt(cam.CFrame.Position, hrp.Position)
-    cam.CFrame = cam.CFrame:Lerp(goal, CFG.EquipWait > 0 and CFG.AimSpeed or CFG.AimSpeed)
+    cam.CFrame = cam.CFrame:Lerp(goal, CFG.AimSpeed)
 end)
 
-print("[Aim+Combo] loaded with weapon switching — " .. #comboNames .. " combo(s)")
+print("[Aim+Combo] loaded — G = combo, H = auto — " .. #comboNames .. " combo(s)")
