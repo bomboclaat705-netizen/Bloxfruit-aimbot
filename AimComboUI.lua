@@ -1,14 +1,11 @@
 --[[
-    Aimbot + Combo Builder (Auto Weapon Switch) for Blox Fruits
+    Aimbot + Combo Builder for Blox Fruits — Tabbed UI + Minimize
     Works on Medium / any full UNC executor
 
     UI:
-      • AIM: ON/OFF       — cursor-locked camera aim
-      • PLAY (G)          — runs selected combo once (auto-switches weapons!)
-      • AUTO (H)          — loops the selected combo
-      • < >               — cycle saved combos
-      • + NEW COMBO       — editor: per step pick WEAPON + KEY + DELAY
-
+      • Minimize button (pixel cat) — click to shrink to circle, click again to restore
+      • AIMBOT tab — aim toggle
+      • MACRO tab — combos, play/auto, editor
     KEYBINDS:
       G = fire combo    H = toggle auto combo
 ]]--
@@ -31,17 +28,14 @@ local CFG = {
     AutoCombo    = false,
 
     SaveFile = "aimcombo_combos.json",
+    EquipWait = 0.15,
 
-    EquipWait = 0.15,  -- pause after switching weapons before pressing skill
-
-    KeyPlay = Enum.KeyCode.G,  -- fire combo once
-    KeyAuto = Enum.KeyCode.H,  -- toggle auto combo
+    KeyPlay = Enum.KeyCode.G,
+    KeyAuto = Enum.KeyCode.H,
 }
 -- ──────────────────────────────────────────────────────────────
 
 -- ══ SAVE / LOAD ═══════════════════════════════════════════════
--- combos[name] = { {weapon="Melee", key="Z", delay=0.25}, ... }
--- weapon types: "Melee", "Blox Fruit", "Sword", "Gun", "None"
 local Combos = {}
 local selectedCombo = nil
 
@@ -56,7 +50,6 @@ local function loadCombos()
         pcall(function() Combos = HttpService:JSONDecode(readfile(CFG.SaveFile)) end)
     end
     if not next(Combos) then
-        -- starter combo: melee openers -> fruit -> melee finish
         Combos["Default (Melee>Fruit)"] = {
             {weapon = "Melee",      key = "C", delay = 0.30},
             {weapon = "Melee",      key = "Z", delay = 0.25},
@@ -81,8 +74,7 @@ selectedCombo = comboNames[1]
 
 -- ══ WEAPON EQUIP ══════════════════════════════════════════════
 local WEAPON_TYPES = { "None", "Melee", "Blox Fruit", "Sword", "Gun" }
-
-local currentEquipped = nil  -- track what we last equipped
+local currentEquipped = nil
 
 local function findToolByType(weaponType)
     local bp = lp:FindFirstChildOfClass("Backpack")
@@ -95,11 +87,10 @@ local function findToolByType(weaponType)
             end
         end
     end
-    -- also check if it's already in hand
     if char then
         for _, t in ipairs(char:GetChildren()) do
             if t:IsA("Tool") and t.ToolTip == weaponType then
-                return t, true -- already equipped
+                return t, true
             end
         end
     end
@@ -108,15 +99,13 @@ end
 
 local function equipWeaponType(weaponType)
     if weaponType == "None" then return true end
-    if currentEquipped == weaponType then return true end -- already holding it
-
+    if currentEquipped == weaponType then return true end
     local tool, alreadyHeld = findToolByType(weaponType)
     if alreadyHeld then
         currentEquipped = weaponType
         return true
     end
-    if not tool then return false end -- you don't own that type? skip step
-
+    if not tool then return false end
     local char = lp.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if hum then
@@ -127,22 +116,79 @@ local function equipWeaponType(weaponType)
     return false
 end
 
--- reset equip tracker on respawn / char change
 lp.CharacterAdded:Connect(function()
     task.wait(0.5)
     currentEquipped = nil
 end)
 
--- ══ UI ════════════════════════════════════════════════════════
+-- ══ ROOT GUI ══════════════════════════════════════════════════
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "AimMacroUI"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = lp:WaitForChild("PlayerGui")
 
+-- ── MINIMIZED: floating pixel-cat circle ──────────────────────
+local MiniBtn = Instance.new("TextButton")
+MiniBtn.Name = "MiniBtn"
+MiniBtn.Size = UDim2.fromOffset(48, 48)
+MiniBtn.Position = UDim2.new(0, 20, 0.5, -24)
+MiniBtn.Text = ""
+MiniBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+MiniBtn.Visible = false
+MiniBtn.Active = true
+MiniBtn.Draggable = true
+MiniBtn.Parent = ScreenGui
+Instance.new("UICorner", MiniBtn).CornerRadius = UDim.new(1, 0)
+
+local MiniStroke = Instance.new("UIStroke")
+MiniStroke.Thickness = 2
+MiniStroke.Color = Color3.fromRGB(200, 150, 60)
+MiniStroke.Parent = MiniBtn
+
+-- pixel cat art (your logo, drawn frame-by-frame)
+local PIX = {
+    "O......O..",
+    "OO....OO..",
+    "OOOOOOOOO.",
+    "OKOOOOOKO.",
+    "OOOWWWOOO.",
+    "OOOOOOOOO.",
+    ".OOOOOOO..",
+    ".KKKKKKKK.",
+}
+local PIXCOLORS = {
+    O = Color3.fromRGB(230, 140, 60),  -- cat orange
+    K = Color3.fromRGB(30, 30, 30),    -- eyes / dark
+    W = Color3.fromRGB(240, 240, 240), -- muzzle
+}
+local PIXSIZE = 4
+
+local PixelCat = Instance.new("Frame")
+PixelCat.Size = UDim2.fromOffset(#PIX[1] * PIXSIZE, #PIX * PIXSIZE)
+PixelCat.Position = UDim2.new(0.5, -#PIX[1] * PIXSIZE / 2, 0.5, -#PIX * PIXSIZE / 2)
+PixelCat.BackgroundTransparency = 1
+PixelCat.Parent = MiniBtn
+
+for row, line in ipairs(PIX) do
+    for col = 1, #line do
+        local ch = line:sub(col, col)
+        local color = PIXCOLORS[ch]
+        if color then
+            local px = Instance.new("Frame")
+            px.Size = UDim2.fromOffset(PIXSIZE, PIXSIZE)
+            px.Position = UDim2.fromOffset((col - 1) * PIXSIZE, (row - 1) * PIXSIZE)
+            px.BorderSizePixel = 0
+            px.BackgroundColor3 = color
+            px.Parent = PixelCat
+        end
+    end
+end
+
+-- ── MAXIMIZED: main tabbed panel ──────────────────────────────
 local Panel = Instance.new("Frame")
-Panel.Size = UDim2.fromOffset(190, 262)
-Panel.Position = UDim2.new(0, 20, 0.5, -131)
+Panel.Size = UDim2.fromOffset(210, 300)
+Panel.Position = UDim2.new(0, 20, 0.5, -150)
 Panel.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
 Panel.BackgroundTransparency = 0.15
 Panel.Active = true
@@ -150,13 +196,45 @@ Panel.Draggable = true
 Panel.Parent = ScreenGui
 Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 10)
 
-local Stroke = Instance.new("UIStroke")
-Stroke.Thickness = 2
-Stroke.Color = Color3.fromRGB(90, 90, 100)
-Stroke.Parent = Panel
+local PanelStroke = Instance.new("UIStroke")
+PanelStroke.Thickness = 2
+PanelStroke.Color = Color3.fromRGB(90, 90, 100)
+PanelStroke.Parent = Panel
+
+-- header: mini cat + title + minimize button
+local HeaderCat = PixelCat:Clone()
+HeaderCat.Parent = Panel
+HeaderCat.Visible = false -- clone shares parent tricks; we rebuild smaller below
+HeaderCat:Destroy()
+
+local function buildPixelCat(parent, size)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.fromOffset(#PIX[1] * size, #PIX * size)
+    f.Position = UDim2.new(0.5, -#PIX[1] * size / 2, 0.5, -#PIX * size / 2)
+    f.BackgroundTransparency = 1
+    f.Parent = parent
+    for row, line in ipairs(PIX) do
+        for col = 1, #line do
+            local ch = line:sub(col, col)
+            local color = PIXCOLORS[ch]
+            if color then
+                local px = Instance.new("Frame")
+                px.Size = UDim2.fromOffset(size, size)
+                px.Position = UDim2.fromOffset((col - 1) * size, (row - 1) * size)
+                px.BorderSizePixel = 0
+                px.BackgroundColor3 = color
+                px.Parent = f
+            end
+        end
+    end
+    return f
+end
+
+buildPixelCat(Panel, 2) -- small cat next to title (decorative, sits at top-left area)
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, 0, 0, 24)
+Title.Size = UDim2.new(1, -40, 0, 26)
+Title.Position = UDim2.new(0, 0, 0, 0)
 Title.BackgroundTransparency = 1
 Title.Text = "AIM + COMBO"
 Title.TextColor3 = Color3.fromRGB(230, 230, 235)
@@ -164,45 +242,136 @@ Title.Font = Enum.Font.GothamBold
 Title.TextSize = 13
 Title.Parent = Panel
 
-local function makeButton(name, text, y, h)
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.fromOffset(26, 26)
+MinBtn.Position = UDim2.new(1, -30, 0, 4)
+MinBtn.Text = "–"
+MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 16
+MinBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 75)
+MinBtn.Parent = Panel
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+
+-- tab bar
+local TabBar = Instance.new("Frame")
+TabBar.Size = UDim2.new(1, -16, 0, 26)
+TabBar.Position = UDim2.new(0, 8, 0, 30)
+TabBar.BackgroundTransparency = 1
+TabBar.Parent = Panel
+
+local function makeTab(name, x, w)
+    local b = Instance.new("TextButton")
+    b.Name = "Tab_" .. name
+    b.Size = UDim2.new(0, w, 1, 0)
+    b.Position = UDim2.new(0, x, 0, 0)
+    b.Text = name
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 12
+    b.BackgroundColor3 = Color3.fromRGB(55, 55, 62)
+    b.Parent = TabBar
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    return b
+end
+
+local TabAim   = makeTab("AIMBOT", 0, 92)
+local TabMacro = makeTab("MACRO", 96, 92)
+
+-- content pages
+local AimPage = Instance.new("Frame")
+AimPage.Size = UDim2.new(1, -16, 1, -70)
+AimPage.Position = UDim2.new(0, 8, 0, 62)
+AimPage.BackgroundTransparency = 1
+AimPage.Parent = Panel
+
+local MacroPage = Instance.new("Frame")
+MacroPage.Size = UDim2.new(1, -16, 1, -70)
+MacroPage.Position = UDim2.new(0, 8, 0, 62)
+MacroPage.BackgroundTransparency = 1
+MacroPage.Visible = false
+MacroPage.Parent = Panel
+
+local function showTab(tab)
+    TabAim.BackgroundColor3   = tab == "aim"   and Color3.fromRGB(40, 160, 70) or Color3.fromRGB(55, 55, 62)
+    TabMacro.BackgroundColor3 = tab == "macro" and Color3.fromRGB(40, 160, 70) or Color3.fromRGB(55, 55, 62)
+    AimPage.Visible   = tab == "aim"
+    MacroPage.Visible = tab == "macro"
+end
+TabAim.MouseButton1Click:Connect(function() showTab("aim") end)
+TabMacro.MouseButton1Click:Connect(function() showTab("macro") end)
+
+-- ══ AIMBOT TAB ════════════════════════════════════════════════
+local AimBtn = Instance.new("TextButton")
+AimBtn.Size = UDim2.new(1, 0, 0, 34)
+AimBtn.Position = UDim2.new(0, 0, 0, 0)
+AimBtn.Text = "AIM: OFF"
+AimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+AimBtn.Font = Enum.Font.GothamBold
+AimBtn.TextSize = 14
+AimBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 75)
+AimBtn.Parent = AimPage
+Instance.new("UICorner", AimBtn).CornerRadius = UDim.new(0, 8)
+
+local AimInfo = Instance.new("TextLabel")
+AimInfo.Size = UDim2.new(1, 0, 0, 60)
+AimInfo.Position = UDim2.new(0, 0, 0, 44)
+AimInfo.BackgroundTransparency = 1
+AimInfo.Text = "Hover your cursor on an enemy\n— camera locks to them.\nRange: 400 studs"
+AimInfo.TextColor3 = Color3.fromRGB(180, 180, 190)
+AimInfo.Font = Enum.Font.Gotham
+AimInfo.TextSize = 12
+AimInfo.TextWrapped = true
+AimInfo.Parent = AimPage
+
+-- ══ MACRO TAB ═════════════════════════════════════════════════
+local function makeBtn(parent, name, text, y, h)
     local b = Instance.new("TextButton")
     b.Name = name
-    b.Size = UDim2.new(1, -16, 0, h or 30)
-    b.Position = UDim2.new(0, 8, 0, y)
+    b.Size = UDim2.new(1, 0, 0, h or 28)
+    b.Position = UDim2.new(0, 0, 0, y)
     b.Text = text
     b.TextColor3 = Color3.fromRGB(255, 255, 255)
     b.Font = Enum.Font.GothamBold
     b.TextSize = 13
     b.BackgroundColor3 = Color3.fromRGB(70, 70, 75)
     b.AutoButtonColor = true
-    b.Parent = Panel
+    b.Parent = parent
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
     return b
 end
 
-local AimBtn   = makeButton("AimBtn", "AIM: OFF", 28)
-
 local ComboLbl = Instance.new("TextLabel")
-ComboLbl.Size = UDim2.new(1, -16, 0, 18)
-ComboLbl.Position = UDim2.new(0, 8, 0, 62)
+ComboLbl.Size = UDim2.new(1, 0, 0, 16)
+ComboLbl.Position = UDim2.new(0, 0, 0, 0)
 ComboLbl.BackgroundTransparency = 1
 ComboLbl.Text = "combo: " .. tostring(selectedCombo)
 ComboLbl.TextColor3 = Color3.fromRGB(180, 180, 190)
 ComboLbl.Font = Enum.Font.Gotham
 ComboLbl.TextSize = 11
 ComboLbl.TextXAlignment = Enum.TextXAlignment.Left
-ComboLbl.Parent = Panel
+ComboLbl.Parent = MacroPage
 
-local PrevBtn = makeButton("PrevBtn", "<", 84, 28)
-PrevBtn.Size = UDim2.new(0, 30, 0, 28)
-local NextBtn = makeButton("NextBtn", ">", 84, 28)
-NextBtn.Size = UDim2.new(0, 30, 0, 28)
-NextBtn.Position = UDim2.new(1, -38, 0, 84)
+local PrevBtn = makeBtn(MacroPage, "PrevBtn", "<", 20, 26)
+PrevBtn.Size = UDim2.new(0, 28, 0, 26)
+local NextBtn = makeBtn(MacroPage, "NextBtn", ">", 20, 26)
+NextBtn.Size = UDim2.new(0, 28, 0, 26)
+NextBtn.Position = UDim2.new(1, -28, 0, 20)
+local ComboMid = Instance.new("TextLabel")
+ComboMid.Size = UDim2.new(1, -60, 0, 26)
+ComboMid.Position = UDim2.new(0, 32, 0, 20)
+ComboMid.BackgroundColor3 = Color3.fromRGB(45, 45, 52)
+ComboMid.TextColor3 = Color3.fromRGB(220, 220, 225)
+ComboMid.Font = Enum.Font.Gotham
+ComboMid.TextSize = 11
+ComboMid.Text = tostring(selectedCombo)
+ComboMid.Parent = MacroPage
+Instance.new("UICorner", ComboMid).CornerRadius = UDim.new(0, 6)
 
-local PlayBtn = makeButton("PlayBtn", "PLAY (G)", 118)
-local AutoBtn = makeButton("AutoBtn", "AUTO: OFF (H)", 152)
-local EditBtn = makeButton("EditBtn", "+ NEW COMBO", 186)
-local DelBtn  = makeButton("DelBtn",  "DELETE COMBO", 220)
+local PlayBtn = makeBtn(MacroPage, "PlayBtn", "PLAY (G)", 52)
+local AutoBtn = makeBtn(MacroPage, "AutoBtn", "AUTO: OFF (H)", 84)
+local EditBtn = makeBtn(MacroPage, "EditBtn", "+ NEW COMBO", 116)
+local DelBtn  = makeBtn(MacroPage, "DelBtn",  "DELETE COMBO", 148)
 DelBtn.BackgroundColor3 = Color3.fromRGB(110, 45, 45)
 
 local StatusLbl = Instance.new("TextLabel")
@@ -220,10 +389,10 @@ local function setState(btn, on, onText, offText)
     btn.BackgroundColor3 = on and Color3.fromRGB(40, 160, 70) or Color3.fromRGB(70, 70, 75)
 end
 
--- ══ COMBO EDITOR ══════════════════════════════════════════════
+-- ══ COMBO EDITOR (overlay, independent of tabs) ═══════════════
 local Editor = Instance.new("Frame")
 Editor.Size = UDim2.fromOffset(260, 340)
-Editor.Position = UDim2.new(0, 200, 0, 0)
+Editor.Position = UDim2.new(0, 220, 0, 0)
 Editor.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
 Editor.Visible = false
 Editor.Active = true
@@ -270,10 +439,8 @@ stepsLayout.Parent = StepsFrame
 
 local KEY_LIST = {"Z","X","C","V","F","T","Q","E","R"}
 local DELAYS   = {0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1.0}
-
 local draftSteps = {}
 
--- weapon colors for quick visual ID
 local WColors = {
     ["None"]      = Color3.fromRGB(90, 90, 100),
     ["Melee"]     = Color3.fromRGB(200, 150, 60),
@@ -293,7 +460,6 @@ local function refreshStepsList()
         row.Parent = StepsFrame
         Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
 
-        -- weapon button (click cycles weapon type)
         local wBtn = Instance.new("TextButton")
         wBtn.Size = UDim2.new(0, 72, 1, -6)
         wBtn.Position = UDim2.new(0, 4, 0, 3)
@@ -312,7 +478,6 @@ local function refreshStepsList()
             wBtn.BackgroundColor3 = WColors[step.weapon]
         end)
 
-        -- key button
         local keyBtn = Instance.new("TextButton")
         keyBtn.Size = UDim2.new(0, 32, 1, -6)
         keyBtn.Position = UDim2.new(0, 80, 0, 3)
@@ -330,7 +495,6 @@ local function refreshStepsList()
             keyBtn.Text = step.key
         end)
 
-        -- delay button
         local dBtn = Instance.new("TextButton")
         dBtn.Size = UDim2.new(0, 48, 1, -6)
         dBtn.Position = UDim2.new(0, 116, 0, 3)
@@ -348,7 +512,6 @@ local function refreshStepsList()
             dBtn.Text = "+" .. step.delay .. "s"
         end)
 
-        -- delete
         local del = Instance.new("TextButton")
         del.Size = UDim2.new(0, 24, 1, -6)
         del.Position = UDim2.new(1, -28, 0, 3)
@@ -405,6 +568,7 @@ Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
 local function refreshComboLabel()
     ComboLbl.Text = "combo: " .. tostring(selectedCombo)
+    ComboMid.Text = tostring(selectedCombo)
 end
 
 SaveBtn.MouseButton1Click:Connect(function()
@@ -538,7 +702,7 @@ AimBtn.MouseButton1Click:Connect(function()
     setState(AimBtn, CFG.AimEnabled, "AIM: ON", "AIM: OFF")
 end)
 
--- ══ COMBO PLAYER (with auto weapon switching) ═════════════════
+-- ══ COMBO PLAYER ══════════════════════════════════════════════
 local macroToken = 0
 
 local function pressKey(keyName)
@@ -552,19 +716,16 @@ end
 local function playCombo(name, token)
     local steps = Combos[name]
     if not steps then return end
-
-    -- start fresh each run: we don't know what's equipped
     currentEquipped = nil
 
     for i, step in ipairs(steps) do
         if token ~= macroToken then return end
 
-        -- 1) switch weapon if this step needs a different one
         if step.weapon and step.weapon ~= "None" then
             local ok = equipWeaponType(step.weapon)
             if ok then
                 StatusLbl.Text = step.weapon .. " equipped"
-                task.wait(CFG.EquipWait) -- let the equip settle before pressing
+                task.wait(CFG.EquipWait)
             else
                 StatusLbl.Text = "no " .. step.weapon .. " in backpack!"
             end
@@ -572,17 +733,13 @@ local function playCombo(name, token)
 
         if token ~= macroToken then return end
 
-        -- 2) press the skill
         pressKey(step.key)
-
-        -- 3) wait the configured delay before next step
         task.wait(step.delay)
     end
 
     StatusLbl.Text = "combo done"
 end
 
--- shared trigger functions (used by both buttons and keyboard)
 local function fireCombo()
     macroToken = macroToken + 1
     task.spawn(playCombo, selectedCombo, macroToken)
@@ -591,7 +748,6 @@ end
 local function toggleAuto()
     CFG.AutoCombo = not CFG.AutoCombo
     setState(AutoBtn, CFG.AutoCombo, "AUTO: ON (H)", "AUTO: OFF (H)")
-
     if CFG.AutoCombo then
         macroToken = macroToken + 1
         local myToken = macroToken
@@ -611,15 +767,32 @@ end
 PlayBtn.MouseButton1Click:Connect(fireCombo)
 AutoBtn.MouseButton1Click:Connect(toggleAuto)
 
--- ══ KEYBINDS: G = fire combo | H = toggle auto ════════════════
+-- ══ KEYBINDS ══════════════════════════════════════════════════
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
-
     if input.KeyCode == CFG.KeyPlay then
         fireCombo()
     elseif input.KeyCode == CFG.KeyAuto then
         toggleAuto()
     end
+end)
+
+-- ══ MINIMIZE / MAXIMIZE ═══════════════════════════════════════
+local isMinimized = false
+local EditorWasOpen = false
+
+MinBtn.MouseButton1Click:Connect(function()
+    isMinimized = true
+    EditorWasOpen = Editor.Visible
+    Panel.Visible = false
+    MiniBtn.Visible = true
+end)
+
+MiniBtn.MouseButton1Click:Connect(function()
+    isMinimized = false
+    MiniBtn.Visible = false
+    Panel.Visible = true
+    Editor.Visible = EditorWasOpen
 end)
 
 -- ══ AIM LOOP ══════════════════════════════════════════════════
@@ -644,4 +817,5 @@ RunService.RenderStepped:Connect(function()
     cam.CFrame = cam.CFrame:Lerp(goal, CFG.AimSpeed)
 end)
 
-print("[Aim+Combo] loaded — G = combo, H = auto — " .. #comboNames .. " combo(s)")
+showTab("aim")
+print("[Aim+Combo] tabbed UI loaded — G = combo, H = auto — " .. #comboNames .. " combo(s)")
